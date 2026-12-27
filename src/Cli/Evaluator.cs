@@ -33,11 +33,22 @@ public static partial class Evaluator
             throw new InputException("Each case requires a nonblank id and one or more nonblank reference strings.");
         if (cases.Any(row => row.Tags is not null && (row.Tags.Any(string.IsNullOrWhiteSpace) || row.Tags.Distinct(StringComparer.Ordinal).Count() != row.Tags.Count)))
             throw new InputException("Case tags must be nonblank, unique strings.");
-        var tags = cases.SelectMany(row => row.Tags ?? []).Select(tag => tag!).Distinct(StringComparer.Ordinal).OrderBy(tag => tag, StringComparer.Ordinal).ToArray();
+        // Index each membership once. Lists preserve source order for overlapping slices.
+        var members = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+        for (var index = 0; index < cases.Count; index++)
+        {
+            if (cases[index].Tags is not { } tags) continue;
+            foreach (var tag in tags)
+            {
+                if (!members.TryGetValue(tag!, out var indices))
+                    members.Add(tag!, indices = []);
+                indices.Add(index);
+            }
+        }
         var effectiveGates = new Dictionary<string, SliceGate>(StringComparer.Ordinal);
         foreach (var (tag, gate) in sliceGates ?? new Dictionary<string, SliceGate>())
         {
-            if (string.IsNullOrWhiteSpace(tag) || gate is null || !tags.Contains(tag, StringComparer.Ordinal))
+            if (string.IsNullOrWhiteSpace(tag) || gate is null || !members.ContainsKey(tag))
                 throw new InputException("Every slice gate requires a nonblank tag with at least one evaluation case.");
             var resolved = new SliceGate(gate.MinExact ?? minimumExactMatch, gate.MinF1 ?? minimumTokenF1, gate.MaxDrop ?? maximumDrop);
             foreach (var threshold in new[] { resolved.MinExact!.Value, resolved.MinF1!.Value, resolved.MaxDrop!.Value })
@@ -52,14 +63,14 @@ public static partial class Evaluator
         var baselineScore = new Scores(results.Average(r => r.Baseline.ExactMatch), results.Average(r => r.Baseline.TokenF1));
         var candidateScore = new Scores(results.Average(r => r.Candidate.ExactMatch), results.Average(r => r.Candidate.TokenF1));
         var delta = new Scores(candidateScore.ExactMatch - baselineScore.ExactMatch, candidateScore.TokenF1 - baselineScore.TokenF1);
-        var slices = tags.Select(tag =>
+        var slices = members.Keys.Order(StringComparer.Ordinal).Select(tag =>
         {
-            var selected = results.Where((_, index) => cases[index].Tags?.Contains(tag, StringComparer.Ordinal) == true).ToArray();
-            var b = new Scores(selected.Average(row => row.Baseline.ExactMatch), selected.Average(row => row.Baseline.TokenF1));
-            var c = new Scores(selected.Average(row => row.Candidate.ExactMatch), selected.Average(row => row.Candidate.TokenF1));
+            var selected = members[tag];
+            var b = new Scores(selected.Average(i => results[i].Baseline.ExactMatch), selected.Average(i => results[i].Baseline.TokenF1));
+            var c = new Scores(selected.Average(i => results[i].Candidate.ExactMatch), selected.Average(i => results[i].Candidate.TokenF1));
             var d = new Scores(c.ExactMatch - b.ExactMatch, c.TokenF1 - b.TokenF1);
             effectiveGates.TryGetValue(tag, out var gate);
-            return new SliceReport(tag, selected.Length, b, c, d, gate,
+            return new SliceReport(tag, selected.Count, b, c, d, gate,
                 gate is null ? null : Passes(c, d, gate.MinExact!.Value, gate.MinF1!.Value, gate.MaxDrop!.Value));
         }).ToArray();
         var passed = Passes(candidateScore, delta, minimumExactMatch, minimumTokenF1, maximumDrop) && slices.All(slice => slice.Passed != false);
@@ -71,7 +82,7 @@ public static partial class Evaluator
 
     public static IReadOnlyDictionary<string, SliceGate> LoadSliceGates(string path)
     {
-        try { return JsonSupport.Parse<Dictionary<string, SliceGate>>(File.ReadAllText(path)); }
+        try { return JsonSupport.Parse<Dictionary<string, SliceGate>>(File.ReadAllText(path, new UTF8Encoding(true, true))); }
         catch (JsonException) { throw new InputException("Slice gates must be a JSON object of tag names to threshold objects; unknown threshold names are rejected."); }
     }
 

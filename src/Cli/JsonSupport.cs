@@ -12,7 +12,8 @@ internal static class JsonSupport
     public static T Parse<T>(string json) where T : class
     {
         using var doc = JsonDocument.Parse(json);
-        CheckDuplicateProperties(doc.RootElement);
+        try { CheckDuplicateProperties(doc.RootElement); }
+        catch (InvalidOperationException ex) { throw new JsonException("Invalid Unicode escape in JSON.", ex); }
         return doc.RootElement.Deserialize<T>(Options) ?? throw new JsonException();
     }
     private static void CheckDuplicateProperties(JsonElement value)
@@ -33,7 +34,7 @@ internal static class JsonSupport
     {
         var rows = new List<T>();
         var lineNumber = 0;
-        foreach (var line in File.ReadLines(path))
+        foreach (var line in File.ReadLines(path, new System.Text.UTF8Encoding(true, true)))
         {
             lineNumber++;
             try { rows.Add(Parse<T>(line)); }

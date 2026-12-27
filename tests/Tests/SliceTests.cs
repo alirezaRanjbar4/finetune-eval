@@ -23,6 +23,42 @@ public sealed class SliceTests : IDisposable
         new { id = "en3", output = candidate ? "correct" : "wrong" });
 
     [Fact]
+    public void SparseOverlappingTagsKeepCaseOrderSupportAndOrdinalScores()
+    {
+        var rows = Enumerable.Range(0, 200).Select(i => new
+        {
+            id = $"case-{i}",
+            references = new[] { "پاسخ درست" },
+            tags = new[] { $"tag-{i:D3}", i % 2 == 0 ? "Even" : "even", "همه" }
+        }).ToArray();
+        var cases = Data(rows);
+        var before = Data(rows.Select(x => new { x.id, output = "پاسخ" }).ToArray());
+        var after = Data(rows.Reverse().Select(x => new { x.id, output = x.tags[1] == "Even" ? "پاسخ درست" : "" }).ToArray());
+        var gates = new Dictionary<string, SliceGate> { ["even"] = new(MinExact: 0.1) };
+        var report = Evaluator.Compare(cases, before, after, sliceGates: gates, minimumSliceSupport: 2);
+
+        Assert.False(report.Passed);
+        Assert.Equal(rows.Select(x => x.id), report.Results.Select(r => r.Id));
+        Assert.Equal(203, report.Slices.Count);
+        Assert.Equal(200, report.SupportWarnings.Count);
+        Assert.Equal(report.Slices.Select(s => s.Tag).Order(StringComparer.Ordinal), report.Slices.Select(s => s.Tag));
+        Assert.Equal(1, Assert.Single(report.Slices, x => x.Tag == "Even").Candidate.ExactMatch);
+        Assert.False(Assert.Single(report.Slices, x => x.Tag == "even").Passed);
+        var overall = Assert.Single(report.Slices, x => x.Tag == "همه");
+        Assert.Equal(report.Candidate, overall.Candidate);
+        Assert.Equal(2.0 / 3, overall.Baseline.TokenF1, 12);
+    }
+
+    [Fact]
+    public void InvalidUnicodeInGatePropertyReturnsAnInputError()
+    {
+        var path = Path.Combine(root, "bad-gate.json");
+        Directory.CreateDirectory(root);
+        File.WriteAllText(path, """{"\uD800":{"minExact":0.5}}""");
+        Assert.Throws<InputException>(() => Evaluator.LoadSliceGates(path));
+    }
+
+    [Fact]
     public void OverallImprovementCanFailASliceGate()
     {
         var report = Evaluator.Compare(Cases(), Outputs(false), Outputs(true), sliceGates: new Dictionary<string, SliceGate> { ["fa"] = new(MaxDrop: 0) });
