@@ -20,6 +20,8 @@ With multiple references, choose the best exact match and best token F1 independ
 
 ## Slices and score gates
 
+The evaluator builds one ordinal tag index from the case rows. Each membership stores the case index once. Computing all slices visits those memberships instead of scanning the entire dataset for every tag. The cost of this index is proportional to the total number of case-tag memberships. Input order within each tag is preserved.
+
 Every observed tag produces a slice in ordinal tag order, using the same per-case scores as the aggregate. A case contributes once to each of its tags, so slices may overlap and their counts need not sum to the overall count. Untagged cases remain in the aggregate.
 
 The aggregate gate requires candidate exact match/F1 minima and a maximum permitted drop for each metric. Score thresholds must be finite fractions in `[0,1]`; defaults are minima `0` and maximum drop `1`. Comparisons allow `1e-12` floating-point tolerance.
